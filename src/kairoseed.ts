@@ -205,13 +205,14 @@ async function sha256(value: string): Promise<string> {
  */
 export async function reviewContextHash(request: Pick<
   ExecRequest,
-  "subject" | "action" | "scope" | "claim"
+  "subject" | "action" | "scope" | "claim" | "params"
 >): Promise<string> {
   return sha256(stableSerialize({
     subject: request.subject,
     action: request.action,
     scope: request.scope,
-    claim: request.claim
+    claim: request.claim,
+    params: request.params
   }));
 }
 
