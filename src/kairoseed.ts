@@ -4,11 +4,57 @@
  * Verification-first execution governance for AI agent tool calls.
  * Capability != Permission.
  *
+ * Human review is explicit, scoped, signed, and fail-closed. This adapter
+ * does not implement a signature algorithm: an injected verifier must validate
+ * each signature against the deployment's trusted human identity/key registry.
+ *
  * Boundary: this is a reference adapter, not proof of a production deployment.
  */
 
 export type Decision = "ALLOW" | "DENY" | "PAUSE";
 export type ClaimStatus = "ACTIVE" | "REVOKED" | "USED" | "EXPIRED";
+export type HumanReviewPurpose = "UNDERSTOOD" | "ASSESSED" | "EFFECT_WITHIN_SCOPE";
+
+export interface HumanAttestation {
+  /** The human explicitly attests PASS for this one review purpose. */
+  status: "PASS";
+  signerId: string;
+  signedAt: number;
+  expiresAt: number;
+  /** SHA-256 of the canonical request context returned by reviewContextHash(). */
+  contextHash: string;
+  /** Detached signature over the canonical attestation payload. */
+  signature: string;
+}
+
+export interface HumanReviewInput {
+  understood: HumanAttestation;
+  assessed: HumanAttestation;
+  effectWithinScope: HumanAttestation;
+}
+
+export interface HumanAttestationPayload {
+  purpose: HumanReviewPurpose;
+  status: "PASS";
+  signerId: string;
+  signedAt: number;
+  expiresAt: number;
+  contextHash: string;
+}
+
+export interface HumanAttestationVerifier {
+  /**
+   * Must perform real cryptographic signature verification and enforce the
+   * trusted human signer/role policy. Returning true is an authorization input;
+   * do not implement this as a non-empty-string check.
+   */
+  verify(input: {
+    payload: HumanAttestationPayload;
+    signature: string;
+  }): Promise<boolean> | boolean;
+}
+
+export type ClaimStatus_unused = never;
 
 export interface Claim {
   id: string;
@@ -29,6 +75,8 @@ export interface ExecRequest<TParams = unknown> {
   action: string;
   scope: string;
   claim: string;
+  /** All three human attestations are mandatory for execution. */
+  humanReview: HumanReviewInput;
   params?: TParams;
   tool: () => Promise<unknown> | unknown;
 }
@@ -44,6 +92,8 @@ export interface EvidenceEvent {
   decision: Decision;
   reason?: string;
   resultHash?: string;
+  reviewContextHash?: string;
+  reviewSigners?: Partial<Record<HumanReviewPurpose, string>>;
 }
 
 export interface ClaimStore {
@@ -58,6 +108,7 @@ export interface EvidenceSink {
 export interface PolicyInput {
   claim: Claim;
   request: ExecRequest;
+  reviewContextHash: string;
 }
 
 export interface Policy {
@@ -77,6 +128,8 @@ export interface KairoseedOptions {
   claims: ClaimStore;
   evidence: EvidenceSink;
   policy?: Policy;
+  /** Missing verifier means every request is DENIED. */
+  humanAttestationVerifier?: HumanAttestationVerifier;
   now?: () => number;
 }
 
@@ -146,6 +199,32 @@ async function sha256(value: string): Promise<string> {
     .join("");
 }
 
+/**
+ * Produces the request binding that humans must sign. The signature verifier
+ * must verify the signature over the complete HumanAttestationPayload, not
+ * merely trust the contextHash field.
+ */
+export async function reviewContextHash(request: Pick<
+  ExecRequest,
+  "subject" | "action" | "scope" | "claim"
+>): Promise<string> {
+  return sha256(stableSerialize({
+    subject: request.subject,
+    action: request.action,
+    scope: request.scope,
+    claim: request.claim
+  }));
+}
+
+const REVIEW_PURPOSES: Array<{
+  purpose: HumanReviewPurpose;
+  key: keyof HumanReviewInput;
+}> = [
+  { purpose: "UNDERSTOOD", key: "understood" },
+  { purpose: "ASSESSED", key: "assessed" },
+  { purpose: "EFFECT_WITHIN_SCOPE", key: "effectWithinScope" }
+];
+
 export class Kairoseed {
   private readonly policy: Policy;
   private readonly now: () => number;
@@ -158,7 +237,11 @@ export class Kairoseed {
   async exec<T>(request: ExecRequest): Promise<KairoseedResult<T>> {
     const attemptTimestamp = this.now();
 
-    const block = async (reason: string): Promise<KairoseedResult<T>> => {
+    const block = async (
+      reason: string,
+      reviewContextHashValue?: string,
+      reviewSigners?: Partial<Record<HumanReviewPurpose, string>>
+    ): Promise<KairoseedResult<T>> => {
       const evidence: EvidenceEvent = {
         id: createId(),
         timestamp: attemptTimestamp,
@@ -168,36 +251,107 @@ export class Kairoseed {
         scope: request.scope,
         claimId: request.claim,
         decision: "DENY",
-        reason
+        reason,
+        ...(reviewContextHashValue ? { reviewContextHash: reviewContextHashValue } : {}),
+        ...(reviewSigners ? { reviewSigners } : {})
       };
 
       await this.options.evidence.append(evidence);
-
       return { decision: "DENY", executed: false, evidence, reason };
     };
 
+    // Human review is checked before claim/policy evaluation and before tools.
+    // No verifier, missing input, malformed input, expired input, or verifier
+    // error is a DENY. Human attestations do not themselves grant tool authority.
+    const verifier = this.options.humanAttestationVerifier;
+    if (!verifier) return block("human_attestation_verifier_missing");
+    if (!request.humanReview) return block("human_review_missing");
+
+    let contextHash: string;
+    try {
+      contextHash = await reviewContextHash(request);
+    } catch {
+      return block("human_review_context_hash_failed");
+    }
+
+    const verifiedSigners: Partial<Record<HumanReviewPurpose, string>> = {};
+
+    for (const item of REVIEW_PURPOSES) {
+      const attestation = request.humanReview[item.key];
+      if (!attestation || attestation.status !== "PASS") {
+        return block(`human_review_${item.purpose.toLowerCase()}_missing_or_not_pass`, contextHash, verifiedSigners);
+      }
+
+      if (
+        typeof attestation.signerId !== "string" || attestation.signerId.trim() === "" ||
+        typeof attestation.signature !== "string" || attestation.signature.trim() === "" ||
+        !Number.isFinite(attestation.signedAt) ||
+        !Number.isFinite(attestation.expiresAt)
+      ) {
+        return block(`human_review_${item.purpose.toLowerCase()}_malformed`, contextHash, verifiedSigners);
+      }
+
+      if (attestation.contextHash !== contextHash) {
+        return block(`human_review_${item.purpose.toLowerCase()}_context_mismatch`, contextHash, verifiedSigners);
+      }
+
+      if (attestation.signedAt > attemptTimestamp || attestation.expiresAt <= attemptTimestamp ||
+          attestation.expiresAt <= attestation.signedAt) {
+        return block(`human_review_${item.purpose.toLowerCase()}_expired_or_invalid_time`, contextHash, verifiedSigners);
+      }
+
+      const payload: HumanAttestationPayload = {
+        purpose: item.purpose,
+        status: "PASS",
+        signerId: attestation.signerId,
+        signedAt: attestation.signedAt,
+        expiresAt: attestation.expiresAt,
+        contextHash: attestation.contextHash
+      };
+
+      let signatureValid = false;
+      try {
+        signatureValid = await verifier.verify({
+          payload,
+          signature: attestation.signature
+        });
+      } catch {
+        signatureValid = false;
+      }
+
+      if (!signatureValid) {
+        return block(`human_review_${item.purpose.toLowerCase()}_signature_invalid`, contextHash, verifiedSigners);
+      }
+
+      verifiedSigners[item.purpose] = attestation.signerId;
+    }
+
     const claim = await this.options.claims.get(request.claim);
-    if (!claim) return block("claim_not_found");
+    if (!claim) return block("claim_not_found", contextHash, verifiedSigners);
 
     if (claim.status !== "ACTIVE") {
-      return block(`claim_${claim.status.toLowerCase()}`);
+      return block(`claim_${claim.status.toLowerCase()}`, contextHash, verifiedSigners);
     }
 
     if (claim.expiresAt <= attemptTimestamp) {
-      return block("claim_expired");
+      return block("claim_expired", contextHash, verifiedSigners);
     }
 
     if (claim.paramsHash !== undefined) {
       const actualHash = await sha256(stableSerialize(request.params));
       if (actualHash !== claim.paramsHash) {
-        return block("params_hash_mismatch");
+        return block("params_hash_mismatch", contextHash, verifiedSigners);
       }
     }
 
-    const policyDecision = await this.policy.evaluate({ claim, request });
+    const policyDecision = await this.policy.evaluate({
+      claim,
+      request,
+      reviewContextHash: contextHash
+    });
 
     if (policyDecision !== "ALLOW") {
-      return block(`policy_${policyDecision.toLowerCase()}`);
+      return block(`policy_${policyDecision.toLowerCase()}`, contextHash, verifiedSigners);
     }
 
     let value: T;
@@ -216,11 +370,12 @@ export class Kairoseed {
         scope: request.scope,
         claimId: request.claim,
         decision: "ALLOW",
-        reason
+        reason,
+        reviewContextHash: contextHash,
+        reviewSigners: verifiedSigners
       };
 
       await this.options.evidence.append(evidence);
-
       return { decision: "ALLOW", executed: false, evidence, reason };
     }
 
@@ -240,11 +395,12 @@ export class Kairoseed {
       scope: request.scope,
       claimId: request.claim,
       decision: "ALLOW",
-      resultHash
+      resultHash,
+      reviewContextHash: contextHash,
+      reviewSigners: verifiedSigners
     };
 
     await this.options.evidence.append(evidence);
-
     return { decision: "ALLOW", executed: true, value, evidence };
   }
 }
