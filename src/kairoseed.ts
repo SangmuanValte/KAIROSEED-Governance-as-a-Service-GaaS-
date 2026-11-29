@@ -54,7 +54,6 @@ export interface HumanAttestationVerifier {
   }): Promise<boolean> | boolean;
 }
 
-export type ClaimStatus_unused = never;
 
 export interface Claim {
   id: string;
