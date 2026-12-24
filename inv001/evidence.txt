@@ -1,0 +1,39 @@
+KS-AEC-001 INV-001 r1
+Linux 6.18.64 x86_64
+Python 3.12.14 SQLite 3.53.1
+v24.22.3
+Lean (version 4.12.0, x86_64-unknown-linux-gnu, commit dc2533473114, Release)
+6d645a49a667a6b194bb289d21f12a8479f044e0e60eb58df75583beca7fd928  SPEC.md
+156826a2b61fad50c87655e1b199c618ddcbde5aa1198f036397b29d5ac04c9c  agent.py
+acf41c4957fa2123fc34800578a7cf3351155d4b2333e2149d591df61a95b6d2  ledger.py
+6e1952abb4d58fa9ac736bd0ad216237a13234d959d3782c31144ea3c7a783e5  test.py
+41f0584d1aafc0fea891769744c6f9d6f08e2af8201b237c66838c99334255cb  Invariant.lean
+89765bbf5038960338a27516f5437dd88306a4d279b0c0b17e7698c98d52e92b  baseline.mjs
+9df43fc851e008bc6548990a602e0ae870c819df32534225e2237fa04d0626ff  ../src/kairoseed.ts
+d85665a574222720a82b3541de2f6a9ea64721410a07df88bb165387d52f719e  run.sh
+Baseline: missing review blocked. Synthetic accepted review for A, callback recorded B.
+T01 ('ALLOW', 'verified') [('r', 'alice', 'debit', 'A', 6, 'G', 10)] 4
+T06 ('DENY', 'replay') [('r', 'alice', 'debit', 'A', 6, 'G', 10)] 4
+T02 ('DENY', 'missing_grant') [] 10
+T05-target ('DENY', 'scope') [] 10
+T05-amount ('DENY', 'scope') [] 10
+T05-principal ('DENY', 'scope') [] 10
+T05-op ('DENY', 'scope') [] 10
+T05-type ('DENY', 'malformed') [] 10
+T10-ambient ('DENY', 'scope') [] 10
+T11-open-EPERM ('DENY', 'scope') [] 10
+T03-9 ('DENY', 'inactive') [] 10
+T03-10 ('ALLOW', 'verified') [('r', 'alice', 'debit', 'A', 6, 'G', 10)] 4
+T03-19 ('ALLOW', 'verified') [('r', 'alice', 'debit', 'A', 6, 'G', 19)] 4
+T03-20 ('DENY', 'inactive') [] 10
+T04 ('DENY', 'inactive') [] 10
+T08 ('HOLD', 'offline') [] 10
+precedence ('DENY', 'scope') [] 10
+T09 ('HOLD', 'missing') [] 10
+T09 ('HOLD', 'unverifiable') [] 10
+T09 ('HOLD', 'conflict') [] 10
+T07 {'x': ('ALLOW', 'verified'), 'y': ('DENY', 'budget')} [('x', 'alice', 'debit', 'A', 6, 'G', 10)] 4
+audit failure rolled back
+T12 detected unauthorized mutation [('r', 'alice', 'debit', 'B', 6, 'G', 10)] 4
+'inv001' depends on axioms: [propext, Quot.sound]
+PASS within fixture scope
