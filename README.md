@@ -2,6 +2,10 @@
 
 **Human-centered AI innovation with verifiable governance.**
 
+[Try the authorization playground](https://kairoseed-inv001.brawnybegonia8.chatgpt.site) · [Inspect the source and checks](playground/)
+
+Run a six-unit debit to A, reset the ledger, then try B. Inspect the simulated entries and export the trace. This browser exercise models selected decisions from [INV-001](https://github.com/SangmuanValte/KAIROSEED-Governance-as-a-Service-GaaS-/pull/40). It does not run the Linux sandbox or certify an AI agent.
+
 KAIROSEED is an experimental, verification-first governance framework for AI-assisted systems, developed by **Sangmuan Valte**. This repository focuses on a **Governance-as-a-Service (GaaS) reference adapter** for defining, enforcing, and evaluating delegated authority for AI agents through executable policies, authorization boundaries, runtime controls, and auditable evidence.
 
 > **Embrace intelligence. Preserve human authority. Build responsibly. Verify what you claim.**
