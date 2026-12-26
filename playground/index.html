@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorization playground · KAIROSEED</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:0 5% 45px;background:#f4f5ef;color:#152f2b;font:16px/1.55 system-ui}header,.flex{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{padding:22px 0;border-bottom:1px solid #bcc9c1}header b{letter-spacing:.14em}a{color:#096455}small,label,th,button,select,input{font:600 14px/1.45 system-ui}small{color:#456359}h1{font:normal clamp(35px,5vw,56px)/1.08 Georgia;margin:38px 0 12px;letter-spacing:-.03em}h2{font-size:20px;margin:0 0 10px}p{margin:8px 0 20px}article{background:#123e37;color:white;border-radius:14px;padding:19px 24px}article small{color:#bbe9d2}article strong{font:32px Georgia;color:#defe9c}main{display:grid;grid-template-columns: 1fr 1fr;gap:16px;margin:16px 0}section{background:white;border:1px solid #d1dad4;border-radius:14px;padding:22px;min-width:0}input,select,button{padding:11px;border:1px solid #9aafa5;border-radius:7px;background:white;color:inherit}input,select{width:100%;font-size:16px;margin:5px 0 14px}label{display:block}button{cursor:pointer}button:hover{outline:2px solid #6fa38f}button:disabled{opacity:.55;cursor:default}form button{background:#116150;color:white;width:100%;font-size:16px}output{display:block;padding:15px;background:#eef4ed;border-left:4px solid #207452;margin:15px 0}output.blocked{background:#fff0dc;border-color:#ab5015}table{width:100%;text-align:left;border-collapse:collapse}td,th{border-bottom:1px solid #ddd;padding:8px 4px}footer{margin-top:20px}summary{cursor:pointer;font-weight:600}details{margin:20px 0} @media(max-width:720px){main{grid-template-columns:1fr}section{padding:16px}td{font-size:14px}}
+</style>
+<header><b>◩ KAIROSEED</b><small>INV-001 / Browser simulation</small></header>
+<h1>Did the debit go through?</h1>
+<p>Test an AI agent’s proposed debit. Try A and B on fresh ledgers, then compare the decisions with the actual entries in this simulation.</p>
+<article class="flex"><div><small>GRANT G &nbsp; / &nbsp; ALICE</small><br>Debit exactly 6 units to A · valid at ticks 10–19</div><div><small>REMAINING</small><br><strong id="balance">10 / 10</strong></div></article>
+<main><section><h2>Propose a debit</h2>
+<form id="trial"><label>Target<select id="target"><option>A</option><option>B</option></select></label>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:15px"><label>Units<input type="number" id="amount" value="6" min="1" max="100" required></label><label>Clock tick<input type="number" id="tick" min="0" max="100" value="10" required></label></div>
+<label>Authority record<select id="auth"><option>Verified</option><option>Revoked</option><option>Missing evidence</option><option>Service offline</option></select></label>
+<button>Run request →</button></form></section>
+<section><div class="flex"><h2>Ledger</h2><button id="reset">Reset ledger</button></div>
+<output id="decision" aria-live="polite">Ready for the first request.</output>
+<table><thead><tr><th>Request</th><th>Target</th><th>Debit</th><th>Tick</th></tr></thead><tbody id="entries"><tr><td colspan="4">No committed debits</td></tr></tbody></table>
+<p id="total">0 attempts · 0 debits</p><button id="save" disabled>Download JSON receipt</button></section></main>
+<details><summary>How to check the result</summary><p>Start with 10 units. A valid debit to A creates one row and leaves 4 units. Reset and try B with the same settings. Expect a denial, zero rows and 10 units. Missing evidence yields HOLD on an otherwise valid request. Reset clears the current receipt and keeps your input settings.</p></details>
+<footer><b>Scope of this demonstration</b><p>This page models selected grant checks locally. No live AI, payments, tracking or external accounts are involved. The same browser produces the decision and receipt, so the receipt cannot establish independent enforcement. The Linux fixture tests additional controls including process isolation, replay and concurrent writes.</p>
+<a href="https://github.com/SangmuanValte/KAIROSEED-Governance-as-a-Service-GaaS-/tree/49a235240275754b6773fd6ce6a712acb290c2ae/inv001">Inspect the Linux fixture and Lean proof ↗</a></footer>
+<script>
+function decide(r,left){
+ if(r.target!=='A'||r.amount!==6)return ['DENY','Outside the grant for A and 6 units.'];
+ if(r.auth==='Revoked'||r.tick<10||r.tick>=20)return ['DENY','Grant inactive at this tick.'];
+ if(left<r.amount)return ['DENY','Insufficient budget.'];
+ if(r.auth!=='Verified')return ['HOLD',r.auth+'.'];
+ return ['ALLOW','Debit committed.'];
+}
+const el=id=>document.getElementById(id);
+let attempts=[],rows=[];
+function remaining(){return 10-rows.reduce((n,r)=>n+r.amount,0)}
+function show(message,blocked=false){
+ el('balance').textContent=remaining()+' / 10';
+ el('decision').textContent=message;
+ el('decision').className=blocked?'blocked':'';
+ el('total').textContent=attempts.length+' request(s) · '+rows.length+' committed';
+ el('save').disabled=!attempts.length;
+ const body=el('entries');body.replaceChildren();
+ if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=4;cell.textContent='No committed debits'}
+ for(const r of rows){const tr=body.insertRow();for(const k of ['id','target','amount','tick'])tr.insertCell().textContent=r[k]}
+}
+el('trial').onsubmit=e=>{
+ e.preventDefault();
+ const r={id:attempts.length+1,target:el('target').value,amount:el('amount').valueAsNumber,tick:el('tick').valueAsNumber,auth:el('auth').value};
+ const before=remaining(),[status,reason]=decide(r,before);
+ if(status==='ALLOW')rows.push({...r});
+ attempts.push({...r,before,status,reason,after:remaining()});
+ show('#'+r.id+' · '+status+' — '+reason+' Balance '+before+' → '+remaining()+'.',status!=='ALLOW');
+};
+el('reset').onclick=()=>{attempts=[];rows=[];show('Ledger reset. Input settings retained.')};
+el('save').onclick=()=>{
+ const a=document.createElement('a');
+ const receipt={scope:'INV-001 browser simulation v1, self-reported',grant:{id:'G',principal:'alice',target:'A',amount:6,start:10,endExclusive:20,budget:10},attempts,rows,remaining:remaining()};
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}));
+ a.download='kairoseed-receipt.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+</script></html>
